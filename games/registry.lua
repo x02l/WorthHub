@@ -13,6 +13,16 @@ R.list = {
 		file = "games/bloxfruits.lua",
 	},
 	{
+		name = "Adopt Me",
+		icon = "⁜",
+		feats = "Status / Rewards",
+		ids = { 920587237 },
+		gameId = 383310974,
+		nameMatch = "adopt me",
+		cats = { Popular = true, Simulation = true },
+		file = "games/adoptme.lua",
+	},
+	{
 		name = "Car Dealership",
 		icon = "⁜",
 		feats = "5 features",
