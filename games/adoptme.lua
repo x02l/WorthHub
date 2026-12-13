@@ -3,6 +3,7 @@ local ACTIVITIES = { "Camping", "Beach Party", "School", "Pizza Party", "Salon",
 local EGGS = { ["Cracked Egg"] = "cracked_egg", ["Pet Egg"] = "pet_egg", ["Royal Egg"] = "royal_egg" }
 local EGG_NAMES = { "Cracked Egg", "Pet Egg", "Royal Egg" }
 local PET_AGES = { "Newborn", "Junior", "Pre-Teen", "Teen", "Post-Teen", "Full-Grown" }
+local EVENT_WORDS = { "gingerbread", "candy", "present", "snow", "advent", "christmas", "xmas", "ornament", "holiday", "mistletoe", "carrot" }
 
 local function rows(list)
 	local out = {}
@@ -18,6 +19,7 @@ return {
 	Tabs = {
 		{ Name = "OVERVIEW", Section = "Status" },
 		{ Name = "PETS", Section = "Status" },
+		{ Name = "EVENT", Section = "Gameplay" },
 		{ Name = "FARM", Section = "Gameplay" },
 		{ Name = "TOOLS", Section = "Gameplay" },
 	},
@@ -35,6 +37,24 @@ return {
 		PETS = {
 			{ Title = "NEEDS", Icon = "◉", Sub = "Cross = needs attention", Rows = rows(NEEDS) },
 			{ Title = "ACTIVITIES", Icon = "◆", Sub = "Cross = task active", Rows = rows(ACTIVITIES) },
+		},
+		EVENT = {
+			{ Title = "CHRISTMAS STATUS", Icon = "◈", Sub = "Gingerbread", Rows = {
+				{ type = "status", name = "Gingerbread" },
+				{ type = "status", name = "Pickups Nearby" },
+				{ type = "info", name = "Collected" },
+				{ type = "info", name = "Collector" },
+			} },
+			{ Title = "GINGERBREAD", Icon = "▷", Sub = "Ice skating / minigames", Rows = {
+				{ type = "toggle", name = "Auto Collect Gingerbread", key = "autoGinger" },
+				{ type = "slider", name = "Collect Delay (ms)", key = "collectDelay", min = 100, max = 1500, default = 300 },
+				{ type = "slider", name = "Search Radius", key = "radius", min = 100, max = 3000, default = 900 },
+				{ type = "button", name = "Collect Now" },
+			} },
+			{ Title = "ADVENT", Icon = "◆", Sub = "Calendar", Rows = {
+				{ type = "button", name = "Try Claim Advent" },
+				{ type = "info", name = "Last Advent" },
+			} },
 		},
 		FARM = {
 			{ Title = "REWARDS", Icon = "◈", Sub = "Daily login", Rows = {
@@ -56,16 +76,18 @@ return {
 		TOOLS = {
 			{ Title = "DIAGNOSTICS", Icon = "⁝", Sub = "Report problems", Rows = {
 				{ type = "button", name = "API Dump" },
+				{ type = "button", name = "Scan Event Objects" },
 				{ type = "info", name = "Dump File" },
 			} },
 		},
 	},
 
-	StartTab = "OVERVIEW",
+	StartTab = "EVENT",
 
 	Start = function(UI)
 		local Players = game:GetService("Players")
 		local ReplicatedStorage = game:GetService("ReplicatedStorage")
+		local Workspace = game:GetService("Workspace")
 		local HttpService = game:GetService("HttpService")
 		local VirtualUser = game:GetService("VirtualUser")
 
@@ -77,7 +99,16 @@ return {
 		local CONFIG_FILE = "WorthHUB_AdoptMe.json"
 		local DUMP_FILE = "WorthHUB_adoptme_dump.txt"
 
-		local State = { autoDaily = false, autoEgg = false, antiAfk = true, egg = "Cracked Egg", eggDelay = 30 }
+		local State = {
+			autoDaily = false,
+			autoEgg = false,
+			antiAfk = true,
+			autoGinger = false,
+			egg = "Cracked Egg",
+			eggDelay = 30,
+			collectDelay = 300,
+			radius = 900,
+		}
 
 		pcall(function()
 			if isfile and readfile and isfile(CONFIG_FILE) then
@@ -133,72 +164,6 @@ return {
 			end))
 		end
 
-		local ClientData, Router = nil, nil
-		local function Resolve()
-			if not ClientData then
-				local ok, m = pcall(function()
-					return require(ReplicatedStorage:WaitForChild("ClientModules", 2):WaitForChild("Core", 2):WaitForChild("ClientData", 2))
-				end)
-				if ok and type(m) == "table" then
-					ClientData = m
-				end
-			end
-			if not Router then
-				local ok, m = pcall(function()
-					return require(ReplicatedStorage:WaitForChild("ClientModules", 2):WaitForChild("Core", 2):WaitForChild("RouterClient", 2))
-				end)
-				if ok and type(m) == "table" then
-					Router = m
-				end
-			end
-		end
-
-		local function MyData()
-			Resolve()
-			if not ClientData then
-				return nil
-			end
-			local ok, d = pcall(function()
-				return ClientData.get_data()[LocalPlayer.Name]
-			end)
-			if ok and type(d) == "table" then
-				return d
-			end
-			return nil
-		end
-
-		local function GetRemote(name)
-			Resolve()
-			if Router and type(Router.get) == "function" then
-				local ok, r = pcall(Router.get, name)
-				if ok and typeof(r) == "Instance" then
-					return r
-				end
-			end
-			local api = ReplicatedStorage:FindFirstChild("API")
-			return api and api:FindFirstChild(name)
-		end
-
-		local function Call(name, ...)
-			local r = GetRemote(name)
-			if not r then
-				return false, "remote not found"
-			end
-			local args = table.pack(...)
-			if r:IsA("RemoteFunction") then
-				local ok, res = pcall(function()
-					return r:InvokeServer(table.unpack(args, 1, args.n))
-				end)
-				return ok, res
-			elseif r:IsA("RemoteEvent") then
-				local ok, err = pcall(function()
-					r:FireServer(table.unpack(args, 1, args.n))
-				end)
-				return ok, ok and "sent" or err
-			end
-			return false, "unsupported remote"
-		end
-
 		local function Short(v)
 			local s = tostring(v)
 			if #s > 34 then
@@ -207,8 +172,128 @@ return {
 			return s
 		end
 
+		local ClientData, Router = nil, nil
+		local nextResolve = 0
+
+		local function FindModule(name)
+			local ok, m = pcall(function()
+				local inst = ReplicatedStorage:FindFirstChild(name, true)
+				if inst and inst:IsA("ModuleScript") then
+					return require(inst)
+				end
+				return nil
+			end)
+			if ok and type(m) == "table" then
+				return m
+			end
+			return nil
+		end
+
+		local function Resolve()
+			if ClientData and Router then
+				return
+			end
+			if os.clock() < nextResolve then
+				return
+			end
+			nextResolve = os.clock() + 5
+			ClientData = ClientData or FindModule("ClientData")
+			Router = Router or FindModule("RouterClient")
+		end
+
+		local function FindKey(tbl, keys, depth)
+			if type(tbl) ~= "table" or depth > 3 then
+				return nil
+			end
+			for _, k in ipairs(keys) do
+				local v = tbl[k]
+				if v ~= nil then
+					return v
+				end
+			end
+			for k, v in pairs(tbl) do
+				if type(v) == "table" and not string.find(string.lower(tostring(k)), "inventory", 1, true) then
+					local r = FindKey(v, keys, depth + 1)
+					if r ~= nil then
+						return r
+					end
+				end
+			end
+			return nil
+		end
+
+		local function MyData()
+			Resolve()
+			if not ClientData then
+				return nil
+			end
+			local ok, d = pcall(function()
+				local all = ClientData.get_data()
+				return all[LocalPlayer.Name] or all[tostring(LocalPlayer.UserId)] or all[LocalPlayer.UserId]
+			end)
+			if ok and type(d) == "table" then
+				return d
+			end
+			return nil
+		end
+
+		local function RemoteMatches(inst, words)
+			local n = string.lower(inst.Name)
+			for _, w in ipairs(words) do
+				if not string.find(n, w, 1, true) then
+					return false
+				end
+			end
+			return inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction")
+		end
+
+		local function GetRemote(name, words)
+			Resolve()
+			if Router and type(Router.get) == "function" then
+				local ok, r = pcall(Router.get, name)
+				if ok and typeof(r) == "Instance" then
+					return r
+				end
+			end
+			local api = ReplicatedStorage:FindFirstChild("API")
+			if api then
+				local exact = api:FindFirstChild(name)
+				if exact then
+					return exact
+				end
+				if words then
+					for _, c in ipairs(api:GetChildren()) do
+						if RemoteMatches(c, words) then
+							return c
+						end
+					end
+				end
+			end
+			return nil
+		end
+
+		local function Call(name, words, ...)
+			local r = GetRemote(name, words)
+			if not r then
+				return false, "remote not found"
+			end
+			local args = table.pack(...)
+			if r:IsA("RemoteFunction") then
+				local ok, res = pcall(function()
+					return r:InvokeServer(table.unpack(args, 1, args.n))
+				end)
+				return ok, res, r.Name
+			elseif r:IsA("RemoteEvent") then
+				local ok, err = pcall(function()
+					r:FireServer(table.unpack(args, 1, args.n))
+				end)
+				return ok, ok and "sent" or err, r.Name
+			end
+			return false, "unsupported remote"
+		end
+
 		local function EquippedPet(d)
-			local em = d and d.equip_manager
+			local em = d and (d.equip_manager or FindKey(d, { "equip_manager" }, 1))
 			local pets = em and em.pets
 			if type(pets) == "table" then
 				local p = pets[1]
@@ -236,7 +321,7 @@ return {
 		end
 
 		local function PetAilments(d, pet)
-			local am = d and d.ailments_manager
+			local am = d and (d.ailments_manager or FindKey(d, { "ailments_manager" }, 2))
 			local all = am and am.ailments
 			if type(all) ~= "table" then
 				return nil
@@ -255,6 +340,163 @@ return {
 
 		local startedAt = os.clock()
 		local startBucks = nil
+		local gingerCache = { at = 0, value = nil }
+
+		local function ReadGingerbread(d)
+			if os.clock() - gingerCache.at < 4 then
+				return gingerCache.value
+			end
+			gingerCache.at = os.clock()
+			local v = d and FindKey(d, { "gingerbread", "gingerbread_currency", "event_currency" }, 0)
+			if type(v) == "table" then
+				v = v.amount or v.count or v.value
+			end
+			gingerCache.value = type(v) == "number" and v or nil
+			return gingerCache.value
+		end
+
+		local candidates = {}
+		local tried = {}
+		local collected = 0
+		local collectorState = "Idle"
+
+		local function NameMatches(s)
+			return string.find(string.lower(s), "gingerbread", 1, true) ~= nil
+		end
+
+		local function Consider(inst)
+			if not inst:IsA("BasePart") then
+				return
+			end
+			if inst:IsDescendantOf(Players) or inst:IsDescendantOf(UI.gui) then
+				return
+			end
+			if NameMatches(inst.Name) or (inst.Parent and NameMatches(inst.Parent.Name)) then
+				candidates[inst] = true
+			end
+		end
+
+		local function PromptOf(inst)
+			return inst:FindFirstChildWhichIsA("ProximityPrompt") or (inst.Parent and inst.Parent:FindFirstChildWhichIsA("ProximityPrompt", true))
+		end
+
+		local function Interactive(inst)
+			return inst:FindFirstChildWhichIsA("TouchTransmitter") ~= nil or PromptOf(inst) ~= nil
+		end
+
+		Spawn(function()
+			local n = 0
+			for _, inst in ipairs(Workspace:GetDescendants()) do
+				Consider(inst)
+				n = n + 1
+				if n % 4000 == 0 then
+					task.wait()
+				end
+				if not Alive then
+					return
+				end
+			end
+		end)
+		table.insert(Connections, Workspace.DescendantAdded:Connect(function(inst)
+			if Alive then
+				Consider(inst)
+			end
+		end))
+
+		local function GetRoot()
+			local c = LocalPlayer.Character
+			return c and c:FindFirstChild("HumanoidRootPart")
+		end
+
+		local function NearbyTargets(root, includeTried)
+			local list = {}
+			local now = os.clock()
+			for inst in pairs(candidates) do
+				if not inst.Parent then
+					candidates[inst] = nil
+				elseif inst:IsDescendantOf(Workspace) and Interactive(inst) then
+					local d = (inst.Position - root.Position).Magnitude
+					if d <= State.radius and (includeTried or not (tried[inst] and now - tried[inst] < 30)) then
+						list[#list + 1] = { inst = inst, d = d }
+					end
+				end
+			end
+			table.sort(list, function(a, b)
+				return a.d < b.d
+			end)
+			return list
+		end
+
+		local function Touch(root, inst)
+			if firetouchinterest then
+				pcall(function()
+					firetouchinterest(root, inst, 0)
+					task.wait()
+					firetouchinterest(root, inst, 1)
+				end)
+			end
+			local prompt = PromptOf(inst)
+			if prompt and fireproximityprompt then
+				pcall(fireproximityprompt, prompt)
+			end
+		end
+
+		local collecting = false
+		local function CollectPass(limit)
+			if collecting then
+				return 0
+			end
+			collecting = true
+			local root = GetRoot()
+			local gathered = 0
+			if root then
+				local home = root.CFrame
+				local moved = false
+				local targets = NearbyTargets(root, false)
+				for i, t in ipairs(targets) do
+					if not Alive or (limit == nil and not State.autoGinger) or i > (limit or 400) then
+						break
+					end
+					root = GetRoot()
+					if not root or not t.inst.Parent then
+						break
+					end
+					collectorState = string.format("Collecting %d/%d", i, #targets)
+					UI.infoSet("Collector", collectorState)
+					if (t.inst.Position - root.Position).Magnitude > 8 then
+						root.CFrame = CFrame.new(t.inst.Position + Vector3.new(0, 2.5, 0))
+						root.AssemblyLinearVelocity = Vector3.zero
+						moved = true
+					end
+					Touch(root, t.inst)
+					task.wait(math.max(State.collectDelay, 50) / 1000)
+					if not t.inst.Parent or t.inst.Transparency >= 1 then
+						collected = collected + 1
+						gathered = gathered + 1
+					else
+						tried[t.inst] = os.clock()
+					end
+				end
+				root = GetRoot()
+				if moved and root then
+					root.CFrame = home
+					root.AssemblyLinearVelocity = Vector3.zero
+				end
+			end
+			collectorState = "Idle"
+			UI.infoSet("Collector", State.autoGinger and "Waiting for pickups" or "Idle")
+			collecting = false
+			return gathered
+		end
+
+		Spawn(function()
+			while Alive do
+				if State.autoGinger then
+					pcall(CollectPass, nil)
+				end
+				task.wait(1)
+			end
+		end)
 
 		local function StatusLoop()
 			local d = MyData()
@@ -263,6 +505,9 @@ return {
 			UI.statusSet("Router API", Router ~= nil or api ~= nil, Router and "RouterClient" or (api and "API folder" or "Not found"))
 
 			local bucks = d and (d.money or d.bucks)
+			if type(bucks) ~= "number" and d then
+				bucks = FindKey(d, { "money", "bucks" }, 1)
+			end
 			if type(bucks) == "number" then
 				if not startBucks then
 					startBucks = bucks
@@ -277,6 +522,16 @@ return {
 			end
 			local sec = math.floor(os.clock() - startedAt)
 			UI.infoSet("Session Time", string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor(sec / 60) % 60, sec % 60))
+
+			local ginger = ReadGingerbread(d)
+			UI.statusSet("Gingerbread", ginger ~= nil, ginger and Fmt(ginger) or "Not readable")
+			local root = GetRoot()
+			local count = 0
+			if root then
+				count = #NearbyTargets(root, true)
+			end
+			UI.statusSet("Pickups Nearby", count > 0, count > 0 and (count .. " in range") or "None found")
+			UI.infoSet("Collected", tostring(collected))
 
 			local pet = EquippedPet(d)
 			UI.statusSet("Pet Data", pet ~= nil, pet and "Readable" or "No pet equipped / unreadable")
@@ -333,21 +588,31 @@ return {
 			end
 		end)
 
-		local lastDaily, lastEgg = "-", "-"
 		local nextDaily, nextEgg = 0, 0
 
+		local function Report(row, ok, res, remoteName)
+			local text = (ok and "Sent: " or "Failed: ") .. Short(res)
+			if remoteName then
+				text = text .. " [" .. Short(remoteName) .. "]"
+			end
+			UI.infoSet(row, text)
+		end
+
 		local function ClaimDaily()
-			local ok, res = Call("DailyLoginAPI/ClaimDailyReward")
-			lastDaily = (ok and "Sent: " or "Failed: ") .. Short(res)
-			UI.infoSet("Last Daily", lastDaily)
+			local ok, res, rn = Call("DailyLoginAPI/ClaimDailyReward", { "daily", "claim" })
+			Report("Last Daily", ok, res, rn)
+			return ok
+		end
+
+		local function ClaimAdvent()
+			local ok, res, rn = Call("AdventAPI/ClaimDoor", { "advent" })
+			Report("Last Advent", ok, res, rn)
 			return ok
 		end
 
 		local function BuyEgg()
-			local id = EGGS[State.egg]
-			local ok, res = Call("ShopAPI/BuyItem", "pets", id, { buy_count = 1 })
-			lastEgg = (ok and "Sent: " or "Failed: ") .. Short(res)
-			UI.infoSet("Last Egg", lastEgg)
+			local ok, res, rn = Call("ShopAPI/BuyItem", { "shop", "buy" }, "pets", EGGS[State.egg], { buy_count = 1 })
+			Report("Last Egg", ok, res, rn)
 			return ok
 		end
 
@@ -370,9 +635,19 @@ return {
 			local ok = ClaimDaily()
 			Notify("Daily Reward", ok and "Request sent. Check the Last Daily row." or "Request failed. Run API Dump.", 4, ok and "ok" or "warn")
 		end
+		UI.ButtonActions["Try Claim Advent"] = function()
+			local ok = ClaimAdvent()
+			Notify("Advent", ok and "Request sent. Check the Last Advent row." or "Request failed. Run API Dump.", 4, ok and "ok" or "warn")
+		end
 		UI.ButtonActions["Buy Egg Now"] = function()
 			local ok = BuyEgg()
 			Notify("Buy Egg", ok and "Request sent. Check the Last Egg row." or "Request failed. Run API Dump.", 4, ok and "ok" or "warn")
+		end
+		UI.ButtonActions["Collect Now"] = function()
+			task.spawn(function()
+				local n = CollectPass(400)
+				Notify("Gingerbread", n > 0 and (n .. " pickups collected.") or "No collectable pickups found. Run Scan Event Objects.", 4, n > 0 and "ok" or "warn")
+			end)
 		end
 
 		table.insert(Connections, LocalPlayer.Idled:Connect(function()
@@ -414,38 +689,32 @@ return {
 			end
 		end
 
-		UI.ButtonActions["API Dump"] = function()
-			local out = {}
-			out[#out + 1] = "== WorthHUB Adopt Me dump =="
-			out[#out + 1] = "PlaceId " .. tostring(game.PlaceId) .. "  GameId " .. tostring(game.GameId)
-			Resolve()
-			out[#out + 1] = "ClientData: " .. tostring(ClientData ~= nil) .. "  RouterClient: " .. tostring(Router ~= nil)
-			out[#out + 1] = ""
-			out[#out + 1] = "-- ReplicatedStorage.API --"
-			local api = ReplicatedStorage:FindFirstChild("API")
-			if api then
-				local names = {}
-				for _, c in ipairs(api:GetChildren()) do
-					names[#names + 1] = c.ClassName .. "  " .. c.Name
+		local function EventLines(out)
+			local found, n = 0, 0
+			for _, inst in ipairs(Workspace:GetDescendants()) do
+				n = n + 1
+				if n % 4000 == 0 then
+					task.wait()
 				end
-				table.sort(names)
-				for i, n in ipairs(names) do
-					if i <= 700 then
-						out[#out + 1] = n
+				if (inst:IsA("BasePart") or inst:IsA("Model")) and not inst:IsDescendantOf(Players) and not inst:IsDescendantOf(UI.gui) then
+					local lname = string.lower(inst.Name)
+					for _, w in ipairs(EVENT_WORDS) do
+						if string.find(lname, w, 1, true) then
+							local touch = inst:IsA("BasePart") and inst:FindFirstChildWhichIsA("TouchTransmitter") ~= nil
+							local prompt = inst:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
+							out[#out + 1] = string.format("%s  %s  touch=%s prompt=%s", inst.ClassName, inst:GetFullName(), tostring(touch), tostring(prompt))
+							found = found + 1
+							break
+						end
+					end
+					if found >= 250 then
+						break
 					end
 				end
-			else
-				out[#out + 1] = "(no API folder)"
 			end
-			out[#out + 1] = ""
-			out[#out + 1] = "-- My data keys --"
-			local d = MyData()
-			if d then
-				KeyLines(d, 0, "", out)
-			else
-				out[#out + 1] = "(not readable)"
-			end
-			local text = table.concat(out, "\n")
+		end
+
+		local function Finish(text, label)
 			print(text)
 			local saved = false
 			pcall(function()
@@ -460,7 +729,55 @@ return {
 				end
 			end)
 			UI.infoSet("Dump File", saved and DUMP_FILE or "Console only")
-			Notify("API Dump", "Printed to the console (F9)" .. (saved and ", saved to a file" or "") .. " and copied to the clipboard.", 6, "ok")
+			Notify(label, "Printed to the console (F9)" .. (saved and ", saved to a file" or "") .. " and copied to the clipboard.", 6, "ok")
+		end
+
+		UI.ButtonActions["Scan Event Objects"] = function()
+			task.spawn(function()
+				local out = { "== WorthHUB Adopt Me event scan ==", "PlaceId " .. tostring(game.PlaceId), "" }
+				EventLines(out)
+				Finish(table.concat(out, "\n"), "Event Scan")
+			end)
+		end
+
+		UI.ButtonActions["API Dump"] = function()
+			task.spawn(function()
+				local out = {}
+				out[#out + 1] = "== WorthHUB Adopt Me dump =="
+				out[#out + 1] = "PlaceId " .. tostring(game.PlaceId) .. "  GameId " .. tostring(game.GameId)
+				nextResolve = 0
+				Resolve()
+				out[#out + 1] = "ClientData: " .. tostring(ClientData ~= nil) .. "  RouterClient: " .. tostring(Router ~= nil)
+				out[#out + 1] = ""
+				out[#out + 1] = "-- ReplicatedStorage.API --"
+				local api = ReplicatedStorage:FindFirstChild("API")
+				if api then
+					local names = {}
+					for _, c in ipairs(api:GetChildren()) do
+						names[#names + 1] = c.ClassName .. "  " .. c.Name
+					end
+					table.sort(names)
+					for i, n in ipairs(names) do
+						if i <= 700 then
+							out[#out + 1] = n
+						end
+					end
+				else
+					out[#out + 1] = "(no API folder)"
+				end
+				out[#out + 1] = ""
+				out[#out + 1] = "-- My data keys --"
+				local d = MyData()
+				if d then
+					KeyLines(d, 0, "", out)
+				else
+					out[#out + 1] = "(not readable)"
+				end
+				out[#out + 1] = ""
+				out[#out + 1] = "-- Event objects --"
+				EventLines(out)
+				Finish(table.concat(out, "\n"), "API Dump")
+			end)
 		end
 
 		return function()
