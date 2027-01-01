@@ -22,6 +22,7 @@ local BOSS_LISTS = {
 
 local SEA_NAMES = { [1] = {}, [2] = {}, [3] = {} }
 local COMMON = { "Fruit On Map", "Chests On Map", "Full Moon", "Night Time", "Fruit Dealer" }
+local ALWAYS = { "Bosses Alive", "Events Active", "Raid State", "Melee Equipped" }
 
 local function rows(sea, list, from, to)
 	local out = {}
@@ -38,10 +39,7 @@ Module = {
 	Name = "Blox Fruits",
 
 	Tabs = {
-		{ Name = "OVERVIEW", Section = "Status" },
-		{ Name = "SEA 1", Section = "Status" },
-		{ Name = "SEA 2", Section = "Status" },
-		{ Name = "SEA 3", Section = "Status" },
+		{ Name = "STATUS", Section = "Status" },
 		{ Name = "FARM", Section = "Gameplay" },
 		{ Name = "EVENTS", Section = "Gameplay" },
 		{ Name = "ISLANDS", Section = "Gameplay" },
@@ -99,7 +97,9 @@ Module = {
 			} },
 			{ Title = "COMBAT", Icon = "◉", Sub = "Aura / Safety", Rows = {
 				{ type = "toggle", name = "Fast Aura", key = "killAura" },
-				{ type = "dropdown", name = "Aura Weapon", key = "weapon", options = LISTS.weapon },
+				{ type = "status", name = "Melee Equipped" },
+				{ type = "toggle", name = "Auto Skills", key = "autoSkills" },
+				{ type = "slider", name = "Skill Delay (ms)", key = "skillDelay", min = 300, max = 3000, default = 1200 },
 				{ type = "slider", name = "Aura Range", key = "auraRange", min = 30, max = 300, default = 55 },
 				{ type = "slider", name = "Attack Delay (ms)", key = "attackDelay", min = 20, max = 200, default = 60 },
 				{ type = "toggle", name = "Bring Mobs", key = "bringMobs" },
@@ -146,6 +146,7 @@ Module = {
 				{ type = "dropdown", name = "Island", key = "island", options = { "(none)" } },
 				{ type = "button", name = "Tween To Island" },
 				{ type = "button", name = "Print Islands" },
+				{ type = "button", name = "Tween Nearest Fruit" },
 				{ type = "button", name = "Tween Fruit Dealer" },
 				{ type = "button", name = "Tween Cafe" },
 				{ type = "button", name = "Stop Tween" },
@@ -168,6 +169,7 @@ Module = {
 				{ type = "toggle", name = "Auto Random Fruit", key = "autoRandomFruit" },
 				{ type = "toggle", name = "Fruit ESP", key = "fruitEsp" },
 				{ type = "toggle", name = "Chest ESP", key = "chestEsp" },
+				{ type = "toggle", name = "Boss ESP", key = "bossEsp" },
 				{ type = "button", name = "Buy Random Fruit" },
 			} },
 		},
@@ -208,7 +210,7 @@ Module = {
 		local TWEEN_SPEED = 250
 		local KILL_AURA_RANGE = 55
 		local FAST_ATTACK_INTERVAL = 0.06
-		local MAX_AURA_TARGETS = 6
+		local MAX_AURA_TARGETS = 60
 		local BOSS_HOVER_HEIGHT = 27
 		local BOSS_LOCK_RANGE = 80
 		local BOSS_AURA_RANGE = 90
@@ -303,6 +305,9 @@ Module = {
 			instantKill = true,
 			autoAwaken = false,
 			autoRandomFruit = false,
+			autoSkills = false,
+			bossEsp = false,
+			skillDelay = 1200,
 			auraRange = KILL_AURA_RANGE,
 			attackDelay = 60,
 			travelSpeed = TWEEN_SPEED,
@@ -324,7 +329,7 @@ Module = {
 		}
 		local BOOL_KEYS = {
 			"autoBossFarm", "killAura", "autoTween", "autoHop", "autoLevel", "bossHunter",
-			"autoRaid", "mirageFinder", "autoStats", "autoBuso", "antiAfk", "bringMobs", "instantKill", "autoAwaken", "autoRandomFruit", "autoChest",
+			"autoRaid", "mirageFinder", "autoStats", "autoBuso", "antiAfk", "bringMobs", "instantKill", "autoAwaken", "autoRandomFruit", "autoSkills", "bossEsp", "autoChest",
 			"autoElite", "autoStore", "infEnergy", "walkWater", "safeMode", "fruitEsp", "chestEsp",
 		}
 		local LearnedShipPos = nil
@@ -346,7 +351,7 @@ Module = {
 				if table.find(STAT_TYPES, d.statType) then
 					State.statType = d.statType
 				end
-				for _, k in ipairs({ "auraRange", "attackDelay", "travelSpeed", "sailSpeed", "sailTurn" }) do
+				for _, k in ipairs({ "auraRange", "attackDelay", "travelSpeed", "sailSpeed", "sailTurn", "skillDelay" }) do
 					if type(d[k]) == "number" then
 						State[k] = d[k]
 					end
@@ -846,26 +851,6 @@ Module = {
 			return RegisterAttack ~= nil and RegisterHit ~= nil
 		end
 
-		local function GetWeaponTool(char, hum)
-			local want = State.weapon
-			local equipped = char:FindFirstChildOfClass("Tool")
-			if equipped and equipped.ToolTip == want then
-				return equipped
-			end
-			local backpack = LocalPlayer:FindFirstChild("Backpack")
-			if backpack then
-				for _, item in ipairs(backpack:GetChildren()) do
-					if item:IsA("Tool") and item.ToolTip == want then
-						pcall(function()
-							hum:EquipTool(item)
-						end)
-						return item
-					end
-				end
-			end
-			return equipped
-		end
-
 		local function GetTargets(char, hrp, range, maxCount, bossOnly)
 			local list = {}
 			local enemies = Workspace:FindFirstChild("Enemies")
@@ -904,9 +889,7 @@ Module = {
 			return list
 		end
 
-		local function AttackTargets(char, hum, targets)
-			local tool = GetWeaponTool(char, hum)
-
+		local function AttackTargets(tool, targets)
 			if ResolveRemotes() then
 				pcall(function()
 					local hits = {}
@@ -928,22 +911,30 @@ Module = {
 		end
 
 		Spawn(function()
+			local nextWarn = 0
 			while Alive do
 				local bossAlive = FindCursedCaptainModel() ~= nil
 				if State.killAura or (State.autoBossFarm and bossAlive) or Shared.extraBusy then
-					local char, hrp, hum = GetCharacter()
+					local char, hrp = GetCharacter()
 					if char then
-						local anyMode = State.killAura or Shared.extraBusy
-						local range = Shared.instant and 450 or State.auraRange
-						local targets = GetTargets(char, hrp, range, Shared.instant and 40 or MAX_AURA_TARGETS, not anyMode)
-						if #targets > 0 then
-							AttackTargets(char, hum, targets)
+						local tool = char:FindFirstChildOfClass("Tool")
+						if tool and tool.ToolTip == "Melee" then
+							local anyMode = State.killAura or Shared.extraBusy
+							local range = Shared.instant and 450 or State.auraRange
+							local targets = GetTargets(char, hrp, range, Shared.instant and 80 or MAX_AURA_TARGETS, not anyMode)
+							if #targets > 0 then
+								AttackTargets(tool, targets)
+							end
+						elseif os.clock() >= nextWarn then
+							nextWarn = os.clock() + 30
+							Notify("Fast Aura", "Hold your Melee to attack. Weapons are not equipped automatically.", 4)
 						end
 					end
 				end
 				task.wait(Shared.instant and 0.03 or math.max(State.attackDelay / 1000, 0.02))
 			end
 		end)
+
 
 		Track(RunService.Heartbeat:Connect(function()
 			if not Alive or not State.autoBossFarm or IsManualTweenActive() or Shared.safe then
@@ -1669,12 +1660,25 @@ Module = {
 						return false
 					end
 
+					if not (State.autoRaid or raidState.manual) then
+						if raidState.active or raidState.starting then
+							raidState.active = false
+							raidState.starting = false
+							raidState.island = 0
+							raidState.mobsLeft = 0
+							Notify("Raid", "Auto Raid is off.", 3)
+						end
+						Shared.instant = false
+						return false
+					end
+
 					local idx, island = HighestRaidIsland()
 					local islandPos = island and PartPos(island)
 
 					if not idx then
 						if raidState.active then
 							raidState.active = false
+							raidState.manual = false
 							raidState.island = 0
 							raidState.mobsLeft = 0
 							Notify("Raid", "Raid finished.", 5)
@@ -1687,7 +1691,6 @@ Module = {
 						if (islandPos - hrp.Position).Magnitude < 2500 or raidState.starting then
 							raidState.active = true
 							raidState.starting = false
-							raidState.manual = false
 							raidState.clickTries = 0
 							Notify("Raid", "Raid detected, farming.", 4)
 						end
@@ -2557,7 +2560,16 @@ Module = {
 				end
 			end)
 
-			local espStores = { fruit = {}, chest = {} }
+			local espStores = { fruit = {}, chest = {}, boss = {} }
+			local BOSS_PREFIXES = {}
+			for _, list in pairs(BOSS_LISTS) do
+				for _, n in ipairs(list) do
+					BOSS_PREFIXES[#BOSS_PREFIXES + 1] = string.lower(n)
+				end
+			end
+			for _, n in ipairs({ "cursed captain", "cake prince", "dough king", "deandre", "diablo", "urban", "terrorshark" }) do
+				BOSS_PREFIXES[#BOSS_PREFIXES + 1] = n
+			end
 
 			local function EspClear(store)
 				for inst, e in pairs(store) do
@@ -2653,6 +2665,33 @@ Module = {
 					else
 						EspClear(espStores.chest)
 					end
+					if State.bossEsp then
+						local targets = {}
+						local en = Workspace:FindFirstChild("Enemies")
+						if en then
+							for _, mob in ipairs(en:GetChildren()) do
+								if mob:IsA("Model") then
+									local l = string.lower(mob.Name)
+									local isBoss = false
+									for _, p in ipairs(BOSS_PREFIXES) do
+										if string.sub(l, 1, #p) == p then
+											isBoss = true
+											break
+										end
+									end
+									local h = mob:FindFirstChildOfClass("Humanoid")
+									local part = GetEnemyPart(mob)
+									if isBoss and h and h.Health > 0 and part then
+										local d = hrp and math.floor((part.Position - hrp.Position).Magnitude) or 0
+										targets[#targets + 1] = { inst = mob, adornee = part, label = string.format("%s [%dm]", mob.Name, d) }
+									end
+								end
+							end
+						end
+						EspSync(espStores.boss, targets, 0.6)
+					else
+						EspClear(espStores.boss)
+					end
 					task.wait(1)
 				end
 			end)
@@ -2713,6 +2752,66 @@ Module = {
 				end
 			end
 
+
+			local VIM = nil
+			pcall(function()
+				VIM = game:GetService("VirtualInputManager")
+			end)
+			local SKILL_KEYS = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V }
+			Spawn(function()
+				while Alive do
+					if State.autoSkills and VIM then
+						local char, hrp = GetCharacter()
+						local tool = char and char:FindFirstChildOfClass("Tool")
+						if tool and tool.ToolTip == "Melee" and hrp then
+							local near = false
+							local en = Workspace:FindFirstChild("Enemies")
+							if en then
+								for _, mob in ipairs(en:GetChildren()) do
+									local r = mob:FindFirstChild("HumanoidRootPart")
+									local h = mob:FindFirstChildOfClass("Humanoid")
+									if r and h and h.Health > 0 and (r.Position - hrp.Position).Magnitude < 60 then
+										near = true
+										break
+									end
+								end
+							end
+							if near then
+								for _, key in ipairs(SKILL_KEYS) do
+									pcall(function()
+										VIM:SendKeyEvent(true, key, false, game)
+									end)
+									task.wait(0.08)
+									pcall(function()
+										VIM:SendKeyEvent(false, key, false, game)
+									end)
+									task.wait(0.15)
+								end
+							end
+						end
+						task.wait(math.max(State.skillDelay, 300) / 1000)
+					else
+						task.wait(1)
+					end
+				end
+			end)
+
+			UI.ButtonActions["Tween Nearest Fruit"] = function()
+				local _, hrp = GetCharacter()
+				local best, bestD = nil, nil
+				for _, f in ipairs(ScanDroppedFruits()) do
+					local d = hrp and (f.part.Position - hrp.Position).Magnitude or 0
+					if not bestD or d < bestD then
+						best, bestD = f, d
+					end
+				end
+				if not best then
+					Notify("Fruit", "No fruit on the map.", 3)
+					return
+				end
+				TweenToCFrame(CFrame.new(best.part.Position), "Island")
+			end
+
 			UI.ButtonActions["Tween Blue Gear"] = function()
 				local gear = MirageAPI.FindBlueGear()
 				if not gear then
@@ -2760,12 +2859,14 @@ Module = {
 		}
 
 		local lastStatusText = ""
-		local function SetStatus(_, msg, color)
+		local ACTIVITY_KIND = { idle = "idle", autohop = "wait", scan = "wait", bossoff = "wait" }
+		local function SetStatus(key, msg, color)
 			if msg ~= lastStatusText then
 				lastStatusText = msg
 				UI.setStatus(msg)
 			end
 			UI.infoSet("Task", msg, color)
+			UI.setActivity(msg, ACTIVITY_KIND[key] or "busy")
 		end
 
 		local noBossElapsed = 0
@@ -3457,9 +3558,107 @@ Module = {
 				return false, "Not spawned"
 			end
 
+			local CUR_PREFIXES = {}
+			for _, n in ipairs(BOSS_LISTS[CurrentSea] or {}) do
+				CUR_PREFIXES[#CUR_PREFIXES + 1] = string.lower(n)
+			end
+			if CurrentSea == 2 then
+				CUR_PREFIXES[#CUR_PREFIXES + 1] = "cursed captain"
+			elseif CurrentSea == 3 then
+				for _, n in ipairs({ "cake prince", "dough king", "deandre", "diablo", "urban", "terrorshark" }) do
+					CUR_PREFIXES[#CUR_PREFIXES + 1] = n
+				end
+			end
+
+			CHECKS["Bosses Alive"] = function()
+				local names, seen = {}, {}
+				for _, e in ipairs(enemies) do
+					for _, p in ipairs(CUR_PREFIXES) do
+						if string.sub(e.l, 1, #p) == p then
+							if not seen[e.name] then
+								seen[e.name] = true
+								names[#names + 1] = e.name
+							end
+							break
+						end
+					end
+				end
+				if #names == 0 then
+					return false, "None alive"
+				end
+				local shown = {}
+				for i = 1, math.min(3, #names) do
+					shown[i] = names[i]
+				end
+				return true, #names .. "  ·  " .. table.concat(shown, ", ")
+			end
+
+			CHECKS["Events Active"] = function()
+				local list = {}
+				if MoonAPI.get() then
+					list[#list + 1] = "Full Moon"
+				end
+				if #ScanDroppedFruits() > 0 then
+					list[#list + 1] = "Fruit"
+				end
+				if RaidAPI.state.active or Loc.raidExists then
+					list[#list + 1] = "Raid"
+				end
+				local sb = Workspace:FindFirstChild("SeaBeasts")
+				if sb and #sb:GetChildren() > 0 then
+					list[#list + 1] = "Sea Beast"
+				end
+				if FindEntry("terrorshark") then
+					list[#list + 1] = "Terrorshark"
+				end
+				if CurrentSea == 2 and Shared.bossHere then
+					list[#list + 1] = "Cursed Captain"
+				end
+				if CurrentSea == 3 then
+					if Loc.mirage then
+						list[#list + 1] = "Mirage"
+					end
+					if NamedIsland("prehistoric") then
+						list[#list + 1] = "Prehistoric"
+					end
+					if NamedIsland("kitsune") then
+						list[#list + 1] = "Kitsune"
+					end
+				end
+				if #list == 0 then
+					return false, "Nothing active"
+				end
+				return true, table.concat(list, ", ")
+			end
+
+			CHECKS["Raid State"] = function()
+				if CurrentSea < 2 then
+					return nil, "No raids in Sea 1"
+				end
+				local rs = RaidAPI.state
+				if rs.active then
+					return true, string.format("Farming  ·  Island %d/5  ·  %d mobs", rs.island or 0, rs.mobsLeft or 0), (rs.island or 0) / 5
+				end
+				if Loc.raidExists then
+					return true, State.autoRaid and "Raid running nearby" or "Raid running (Auto Raid off)"
+				end
+				return false, State.autoRaid and "Waiting to start" or "Auto Raid off"
+			end
+
+			CHECKS["Melee Equipped"] = function()
+				local c = LocalPlayer.Character
+				local t = c and c:FindFirstChildOfClass("Tool")
+				local ok = t ~= nil and t.ToolTip == "Melee"
+				return ok, ok and t.Name or "Equip your Melee"
+			end
+
 			local COMMON_SET = {}
 			for _, n in ipairs(COMMON) do
 				COMMON_SET[n] = true
+			end
+			local ALWAYS_SET = {}
+			for _, n in ipairs(ALWAYS) do
+				ALWAYS_SET[n] = true
 			end
 			local mine = {}
 			for _, n in ipairs(SEA_NAMES[CurrentSea] or {}) do
@@ -3470,7 +3669,7 @@ Module = {
 				while Alive do
 					RefreshEnemies()
 					for name, fn in pairs(CHECKS) do
-						if COMMON_SET[name] or mine[name] then
+						if COMMON_SET[name] or ALWAYS_SET[name] or mine[name] then
 							local ok, a, b, c = pcall(fn)
 							if ok then
 								UI.statusSet(name, a, b, c)
@@ -3491,7 +3690,29 @@ Module = {
 			end)
 		end
 
-		Module.StartTab = (CurrentSea > 0) and ("SEA " .. CurrentSea) or "OVERVIEW"
+		do
+			local pages = Module.Pages
+			local cards = {
+				{ Title = "RIGHT NOW", Icon = "◈", Sub = "Current sea", Rows = {
+					{ type = "status", name = "Bosses Alive" },
+					{ type = "status", name = "Events Active" },
+					{ type = "status", name = "Raid State" },
+					{ type = "status", name = "Melee Equipped" },
+				} },
+			}
+			for _, c in ipairs(pages.OVERVIEW) do
+				cards[#cards + 1] = c
+			end
+			local seaCards = CurrentSea > 0 and pages["SEA " .. CurrentSea] or nil
+			if seaCards then
+				for _, c in ipairs(seaCards) do
+					cards[#cards + 1] = c
+				end
+			end
+			pages.STATUS = cards
+			pages.OVERVIEW, pages["SEA 1"], pages["SEA 2"], pages["SEA 3"] = nil, nil, nil, nil
+		end
+		Module.StartTab = "STATUS"
 
 
 		if CurrentSea > 0 then
@@ -3514,5 +3735,7 @@ Module = {
 
 	end,
 }
+
+Module.Pages.STATUS = Module.Pages.OVERVIEW
 
 return Module
