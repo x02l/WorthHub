@@ -63,22 +63,92 @@ return function(Core)
 		}, root)
 		corner(main, 14)
 		w.main = main
-		local bgFill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = P.Bg, BorderSizePixel = 0 }, main)
+		local bgFill = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, main)
+		new("UIGradient", {
+			Color = ColorSequence.new(Color3.fromRGB(21, 21, 29), Color3.fromRGB(4, 4, 6)),
+			Rotation = 55,
+		}, bgFill)
+
+		local pattern = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true }, main)
+		for i = 0, 16 do
+			new("Frame", {
+				Size = UDim2.new(0, 1, 1.8, 0),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(i / 16, 0, 0.5, 0),
+				Rotation = 28,
+				BackgroundColor3 = Color3.new(1, 1, 1),
+				BackgroundTransparency = 0.965,
+				BorderSizePixel = 0,
+			}, pattern)
+		end
+		local sheen = new("Frame", {
+			Size = UDim2.new(1, 0, 0.55, 0),
+			BackgroundColor3 = Color3.new(1, 1, 1),
+			BackgroundTransparency = 0,
+			BorderSizePixel = 0,
+		}, pattern)
+		new("UIGradient", {
+			Rotation = 90,
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.93),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+		}, sheen)
+		if Core.logoAsset then
+			local mark = Core.logoImage(pattern, UDim2.fromOffset(330, 200), UDim2.new(1, 40, 1, 20), 1)
+			if mark then
+				mark.AnchorPoint = Vector2.new(1, 1)
+				mark.ImageTransparency = 0.93
+			end
+		end
 		stroke(main, P.Line, 1.2, 0.2)
 
 		local header = new("Frame", { Size = UDim2.new(1, 0, 0, HEADER_H), BackgroundTransparency = 1 }, main)
 		w.header = header
 
-		local logo = Core.logoImage(header, UDim2.fromOffset(40, 40), UDim2.fromOffset(18, 9), 3)
-		local textX = logo and 66 or 24
-		text(header, CONFIG.Title, 32, P.White, nil, {
-			Position = UDim2.fromOffset(textX, 6),
-			Size = UDim2.fromOffset(260, 34),
+		local brand = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0, HEADER_H / 2),
+			Size = UDim2.fromOffset(0, 44),
+			AutomaticSize = Enum.AutomaticSize.X,
+			BackgroundTransparency = 1,
+			ZIndex = 3,
+		}, header)
+		new("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			HorizontalAlignment = Enum.HorizontalAlignment.Center,
+			VerticalAlignment = Enum.VerticalAlignment.Center,
+			Padding = UDim.new(0, 12),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}, brand)
+		local logo = Core.logoImage(brand, UDim2.fromOffset(56, 35), nil, 3)
+		if logo then
+			logo.LayoutOrder = 1
+		end
+		local col = new("Frame", {
+			Size = UDim2.fromOffset(0, 42),
+			AutomaticSize = Enum.AutomaticSize.X,
+			BackgroundTransparency = 1,
+			LayoutOrder = 2,
+		}, brand)
+		new("UIListLayout", {
+			FillDirection = Enum.FillDirection.Vertical,
+			HorizontalAlignment = Enum.HorizontalAlignment.Center,
+			VerticalAlignment = Enum.VerticalAlignment.Center,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}, col)
+		text(col, CONFIG.Title, 28, P.White, nil, {
+			Size = UDim2.fromOffset(0, 27),
+			AutomaticSize = Enum.AutomaticSize.X,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			LayoutOrder = 1,
 			ZIndex = 3,
 		})
-		text(header, CONFIG.SubTitle, 14, P.Dim, nil, {
-			Position = UDim2.fromOffset(textX + 2, 37),
-			Size = UDim2.fromOffset(300, 16),
+		text(col, CONFIG.SubTitle, 13, P.Dim, nil, {
+			Size = UDim2.fromOffset(0, 14),
+			AutomaticSize = Enum.AutomaticSize.X,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			LayoutOrder = 2,
 			ZIndex = 3,
 		})
 		fadeLine(main, UDim2.fromOffset(0, HEADER_H), UDim2.new(1, 0, 0, 1))
@@ -157,7 +227,7 @@ return function(Core)
 			end)
 		end
 
-		headerButton("✕", -46, function()
+		headerButton("×", -46, function()
 			if w.closing then return end
 			w.closing = true
 			local finished = false
