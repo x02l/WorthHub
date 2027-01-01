@@ -35,6 +35,7 @@ local Core = {
 	ButtonActions = {},
 	DropdownActions = {},
 	InfoLabels = {},
+	activity = { text = "Idle", kind = "idle" },
 	StatusRows = {},
 	hooks = {},
 }
@@ -45,6 +46,13 @@ function Core.resetHooks()
 	Core.hooks.save = noop
 	Core.hooks.onToggle = noop
 	Core.hooks.sea = nil
+	Core.activity.text = "Idle"
+	Core.activity.kind = "idle"
+end
+
+function Core.setActivity(text, kind)
+	Core.activity.text = text
+	Core.activity.kind = kind or "busy"
 end
 Core.resetHooks()
 
@@ -538,11 +546,67 @@ function Core.logoImage(parent, size, pos, z)
 		Position = pos or UDim2.fromOffset(0, 0),
 		BackgroundTransparency = 1,
 		Image = asset,
-		ImageRectOffset = Vector2.new(40, 220),
-		ImageRectSize = Vector2.new(1174, 770),
+		ImageRectOffset = Vector2.new(100, 270),
+		ImageRectSize = Vector2.new(1054, 660),
 		ScaleType = Enum.ScaleType.Fit,
 		ZIndex = z or 4,
 	}, parent)
+end
+
+function Core.fetchGameIcon(universeId)
+	Core.iconCache = Core.iconCache or {}
+	if Core.iconCache[universeId] ~= nil then
+		return Core.iconCache[universeId] or nil
+	end
+	Core.iconCache[universeId] = false
+	if not (writefile and getcustomasset) then
+		return nil
+	end
+	local path = "WorthHUB_icon_" .. tostring(universeId) .. ".png"
+	pcall(function()
+		if not (isfile and isfile(path)) then
+			local url = "https://thumbnails.roblox.com/v1/games/icons?universeIds=" .. tostring(universeId)
+				.. "&returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false"
+			local body = game:HttpGet(url)
+			local data = HttpService:JSONDecode(body)
+			local img = data and data.data and data.data[1] and data.data[1].imageUrl
+			if img then
+				writefile(path, game:HttpGet(img))
+			end
+		end
+		if isfile and isfile(path) then
+			Core.iconCache[universeId] = getcustomasset(path)
+		end
+	end)
+	return Core.iconCache[universeId] or nil
+end
+
+function Core.loadIcon(img, g)
+	if not g.image then
+		return
+	end
+	task.spawn(function()
+		for attempt = 1, 5 do
+			if not img.Parent then
+				return
+			end
+			if img.IsLoaded then
+				return
+			end
+			if attempt > 1 then
+				img.Image = ""
+				task.wait(0.1)
+				img.Image = g.image
+			end
+			task.wait(1.5)
+		end
+		if img.Parent and not img.IsLoaded and g.gameId then
+			local asset = Core.fetchGameIcon(g.gameId)
+			if asset and img.Parent then
+				img.Image = asset
+			end
+		end
+	end)
 end
 
 local function unload()
