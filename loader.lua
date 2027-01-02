@@ -20,6 +20,7 @@ for _, path in ipairs({
 	"core/loading.lua",
 	"core/selector.lua",
 	"core/hub.lua",
+	"core/updater.lua",
 }) do
 	fetch(path)(Core)
 end
@@ -48,6 +49,7 @@ end
 
 selectorConfig = { games = Registry.list, detected = detected, onPick = launch }
 Core.selectorConfig = selectorConfig
+Core.startUpdater()
 
 local function resolveAuto()
 	local want = env.WorthAutoPick
@@ -64,11 +66,19 @@ local function resolveAuto()
 	return nil
 end
 
-Core.runLoading(function()
+local function begin()
 	local auto = resolveAuto()
 	if auto then
 		launch(auto)
 	else
 		Core.showSelector(selectorConfig)
 	end
-end)
+end
+
+local reload = env.WorthReload
+env.WorthReload = nil
+if reload then
+	begin()
+else
+	Core.runLoading(begin)
+end
