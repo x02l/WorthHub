@@ -13,6 +13,20 @@ return function(Core)
 		universal = true,
 	}
 
+	local function Initials(g)
+		if g.universal then
+			return g.icon
+		end
+		local out = ""
+		for word in string.gmatch(g.name, "%S+") do
+			out = out .. string.upper(string.sub(word, 1, 1))
+			if #out >= 2 then
+				break
+			end
+		end
+		return out
+	end
+
 	function Core.showSelector(opts)
 		Core.selectorConfig = opts
 		local detected = opts.detected
@@ -177,7 +191,7 @@ return function(Core)
 				Color = ColorSequence.new(Color3.fromRGB(80, 80, 90), Color3.fromRGB(22, 22, 28)),
 				Rotation = 45,
 			}, thumb)
-			local gi = text(card, g.icon, 30, P.White, SYMBOL, {
+			local gi = text(card, Initials(g), g.universal and 30 or 26, P.White, g.universal and SYMBOL or nil, {
 				Position = UDim2.fromOffset(12, 12),
 				Size = UDim2.fromOffset(58, 58),
 				TextXAlignment = Enum.TextXAlignment.Center,
@@ -194,6 +208,7 @@ return function(Core)
 					ZIndex = 4,
 				}, card)
 				corner(img, 12)
+				Core.loadIcon(img, g)
 			end
 			text(card, g.name, 19, P.White, nil, {
 				Position = UDim2.fromOffset(80, 12),
@@ -209,7 +224,7 @@ return function(Core)
 				BorderSizePixel = 0,
 			}, card)
 			corner(dot, 3)
-			text(card, isCurrent and "Current game" or g.feats, 15, isCurrent and P.White or P.Dim, nil, {
+			local featLbl = text(card, isCurrent and "Current game" or g.feats, 15, isCurrent and P.White or P.Dim, nil, {
 				Position = UDim2.fromOffset(92, 56),
 				Size = UDim2.new(1, -98, 0, 17),
 				TextTruncate = Enum.TextTruncate.AtEnd,
@@ -232,8 +247,31 @@ return function(Core)
 				gi.TextStrokeTransparency = 0.78 + 0.12 * math.sin(t * 2)
 				if isCurrent then dot.BackgroundTransparency = 0.1 + 0.4 * (0.5 + 0.5 * math.sin(t * 3)) end
 			end
-			entries[#entries + 1] = { g = g, holder = holder }
+			entries[#entries + 1] = { g = g, holder = holder, feat = featLbl, isCurrent = isCurrent }
 			cards[#cards + 1] = { frame = card, scale = sc, shadow = shadow }
+		end
+
+		local function refreshDates()
+			local U = Core.updates
+			if not U then
+				return
+			end
+			for _, e in ipairs(entries) do
+				local path = e.g.universal and "universal/init.lua" or e.g.file
+				local f = path and U.files[path]
+				if f and f.ts then
+					e.feat.Text = (e.isCurrent and "Current · " or "Updated ") .. U.short(f.ts) .. (e.isCurrent and "" or " ago")
+				end
+			end
+		end
+		if Core.updates then
+			refreshDates()
+			table.insert(Core.updates.listeners, function()
+				if not sf.Parent then
+					return true
+				end
+				refreshDates()
+			end)
 		end
 
 		local cat = "All"
