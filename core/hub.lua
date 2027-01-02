@@ -42,6 +42,7 @@ return function(Core)
 				{ type = "toggle", name = "Watermark", key = "watermark", store = "set" },
 				{ type = "toggle", name = "Notifications", key = "notifications", store = "set" },
 				{ type = "toggle", name = "Toggle Alerts", key = "toggleAlerts", store = "set" },
+				{ type = "toggle", name = "Update Alerts", key = "updateAlerts", store = "set" },
 				{ type = "slider", name = "UI Scale", min = 0.7, max = 1.3, default = 1, dec = 2, key = "uiScale", store = "set" },
 				{ type = "dropdown", name = "Menu Keybind", key = "keybind", store = "set", options = { "RightShift", "RightControl", "Insert", "Delete", "End", "RightAlt" } },
 				{ type = "dropdown", name = "Startup Mode", key = "startupMode", store = "set", options = { "Selector", "Detected Game", "Universal" } },
@@ -83,6 +84,12 @@ return function(Core)
 
 		BA["Switch Mode"] = function() Core.switchMode() end
 		BA["Unload Hub"] = function() Core.unload() end
+		BA["Check For Updates"] = function()
+			if Core.checkUpdates then Core.checkUpdates() end
+		end
+		BA["Reload Script"] = function()
+			if Core.reloadScript then Core.reloadScript() end
+		end
 		BA["Copy Job ID"] = function() copy(game.JobId, "Job ID") end
 		BA["Copy Place ID"] = function() copy(tostring(game.PlaceId), "Place ID") end
 		BA["Copy Discord Invite"] = function() copy(CONFIG.DiscordInvite, "Discord invite") end
@@ -251,11 +258,33 @@ return function(Core)
 		page.cards[#page.cards + 1] = { frame = card, scale = sc, shadow = shadow }
 	end
 
+	local function homeDefs()
+		local defs = {}
+		for _, c in ipairs(SHARED_PAGES.HOME) do
+			defs[#defs + 1] = c
+		end
+		defs[#defs + 1] = { Title = "UPDATES", Icon = "◆", Sub = "Live update check", Rows = {
+			{ type = "info", name = "Update Status" },
+			{ type = "info", name = "Checked At" },
+			{ type = "info", name = "Latest Change" },
+			{ type = "button", name = "Check For Updates" },
+			{ type = "button", name = "Reload Script" },
+		} }
+		local rows = { { type = "info", name = "Universal" } }
+		local cfg = Core.selectorConfig
+		for _, g in ipairs((cfg and cfg.games) or {}) do
+			rows[#rows + 1] = { type = "info", name = g.name }
+		end
+		defs[#defs + 1] = { Title = "GAME UPDATES", Icon = "▷", Sub = "Last updated", Rows = rows }
+		return defs
+	end
+
 	function Core.openHub(mod)
 		if hub then return end
 		Core.clearActions()
 		Core.resetHooks()
 
+		Core.currentModName = mod.Name
 		local current = { alive = true, mod = mod, startedAt = os.clock() }
 		hub = current
 		installActions(current)
@@ -320,7 +349,7 @@ return function(Core)
 
 		for _, tab in ipairs(tabList) do
 			local page = newPage(tab.Name)
-			local defs = SHARED_PAGES[tab.Name] or (mod.Pages and mod.Pages[tab.Name]) or {}
+			local defs = (tab.Name == "HOME" and homeDefs()) or SHARED_PAGES[tab.Name] or (mod.Pages and mod.Pages[tab.Name]) or {}
 			local l, r = twoColumns(page)
 			for i, def in ipairs(defs) do
 				Core.buildCard(i % 2 == 1 and l or r, def, page, win)
@@ -332,6 +361,35 @@ return function(Core)
 
 		infoSet("Version", CONFIG.Version)
 		infoSet("Mode", mod.Name)
+
+		local function refreshUpdateRows()
+			local U = Core.updates
+			if not U then
+				return
+			end
+			local AMBER, GOOD = Color3.fromRGB(255, 196, 87), Color3.fromRGB(80, 230, 140)
+			infoSet("Update Status", U.status, U.available and AMBER or (U.status == "Up to date" and GOOD or nil))
+			infoSet("Checked At", U.checkedAt and os.date("%H:%M:%S", U.checkedAt) or "-")
+			infoSet("Latest Change", U.headTs and U.format(U.headTs) or "-")
+			local function row(name, path)
+				local f = path and U.files[path]
+				infoSet(name, (f and f.ts) and U.format(f.ts) or "Unknown")
+			end
+			row("Universal", "universal/init.lua")
+			local cfg = Core.selectorConfig
+			for _, g in ipairs((cfg and cfg.games) or {}) do
+				row(g.name, g.file)
+			end
+		end
+		if Core.updates then
+			refreshUpdateRows()
+			table.insert(Core.updates.listeners, function()
+				if not pageHolder.Parent then
+					return true
+				end
+				refreshUpdateRows()
+			end)
+		end
 		for _, cb in ipairs(Core.onReady) do pcall(cb) end
 
 		local function playPageIn(page)
@@ -721,38 +779,82 @@ return function(Core)
 			end
 		end
 
+		local UIS = game:GetService("UserInputService")
+		local ACT_COLORS = {
+			busy = Color3.fromRGB(80, 230, 140),
+			wait = Color3.fromRGB(255, 196, 87),
+			idle = Color3.fromRGB(125, 130, 148),
+		}
+
 		local wm = new("Frame", {
 			Name = "Watermark",
 			Position = UDim2.fromOffset(SetState.wmX or 14, SetState.wmY or 14),
-			Size = UDim2.fromOffset(0, 28),
-			AutomaticSize = Enum.AutomaticSize.X,
+			Size = UDim2.fromOffset(0, 0),
+			AutomaticSize = Enum.AutomaticSize.XY,
 			Active = true,
 			BackgroundColor3 = P.Panel,
-			BackgroundTransparency = 0.12,
+			BackgroundTransparency = 0.08,
 			BorderSizePixel = 0,
 			Visible = SetState.watermark ~= false,
 			ZIndex = 300,
 		}, gui)
-		corner(wm, 8)
-		stroke(wm, P.Line, 1, 0.3)
+		corner(wm, 9)
+		stroke(wm, P.Line, 1, 0.35)
+		new("UIPadding", {
+			PaddingLeft = UDim.new(0, 12),
+			PaddingRight = UDim.new(0, 12),
+			PaddingTop = UDim.new(0, 5),
+			PaddingBottom = UDim.new(0, 6),
+		}, wm)
+		new("UIListLayout", {
+			FillDirection = Enum.FillDirection.Vertical,
+			Padding = UDim.new(0, 2),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}, wm)
 		local wmLbl = text(wm, "", 17, P.White, nil, {
-			Size = UDim2.fromOffset(0, 28),
+			Size = UDim2.fromOffset(0, 20),
 			AutomaticSize = Enum.AutomaticSize.X,
-			TextXAlignment = Enum.TextXAlignment.Center,
+			LayoutOrder = 1,
 			ZIndex = 301,
 		})
-		new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, wmLbl)
+		local actRow = new("Frame", {
+			Size = UDim2.fromOffset(0, 18),
+			AutomaticSize = Enum.AutomaticSize.X,
+			BackgroundTransparency = 1,
+			LayoutOrder = 2,
+			ZIndex = 301,
+		}, wm)
+		new("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			Padding = UDim.new(0, 7),
+			VerticalAlignment = Enum.VerticalAlignment.Center,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}, actRow)
+		local actDot = new("Frame", {
+			Size = UDim2.fromOffset(7, 7),
+			BackgroundColor3 = ACT_COLORS.idle,
+			BorderSizePixel = 0,
+			LayoutOrder = 1,
+			ZIndex = 301,
+		}, actRow)
+		corner(actDot, 4)
+		local actLbl = text(actRow, "Idle", 15, P.Dim, nil, {
+			Size = UDim2.fromOffset(0, 18),
+			AutomaticSize = Enum.AutomaticSize.X,
+			LayoutOrder = 2,
+			ZIndex = 301,
+		})
 		current.wm = wm
 
-		local wmDrag, wmOffset = false, Vector2.zero
+		local wmDrag, wmStartRaw, wmStartPos = false, Vector2.zero, Vector2.zero
 		wm.InputBegan:Connect(function(i)
 			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-				local m = Core.guiMouse()
 				wmDrag = true
-				wmOffset = Vector2.new(wm.AbsolutePosition.X - m.X, wm.AbsolutePosition.Y - m.Y)
+				wmStartRaw = UIS:GetMouseLocation()
+				wmStartPos = Vector2.new(wm.Position.X.Offset, wm.Position.Y.Offset)
 			end
 		end)
-		wbind(game:GetService("UserInputService").InputEnded, function(i)
+		wbind(UIS.InputEnded, function(i)
 			if wmDrag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
 				wmDrag = false
 				SetState.wmX, SetState.wmY = math.floor(wm.Position.X.Offset), math.floor(wm.Position.Y.Offset)
@@ -761,11 +863,14 @@ return function(Core)
 		end)
 		wbind(RS.RenderStepped, function()
 			if not wmDrag then return end
-			local cam = workspace.CurrentCamera
-			local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-			local m = Core.guiMouse() + wmOffset
-			local x = math.clamp(m.X, 0, math.max(0, vp.X - wm.AbsoluteSize.X))
-			local y = math.clamp(m.Y, 0, math.max(0, vp.Y - wm.AbsoluteSize.Y))
+			local vp = gui.AbsoluteSize
+			if vp.X < 10 then
+				local cam = workspace.CurrentCamera
+				vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+			end
+			local p = wmStartPos + (UIS:GetMouseLocation() - wmStartRaw)
+			local x = math.clamp(p.X, 0, math.max(0, vp.X - wm.AbsoluteSize.X))
+			local y = math.clamp(p.Y, 0, math.max(0, vp.Y - wm.AbsoluteSize.Y))
 			wm.Position = UDim2.fromOffset(x, y)
 		end)
 
@@ -784,6 +889,10 @@ return function(Core)
 				local ping = getPing()
 				local f = math.floor(fps + 0.5)
 				wmLbl.Text = string.format("WorthHUB  |  %d FPS  |  %d ms  |  %s", f, ping, EXEC_NAME)
+				local act = Core.activity
+				actLbl.Text = string.sub(act.text, 1, 60)
+				actLbl.TextColor3 = (act.kind == "idle") and P.Dim or P.Soft
+				actDot.BackgroundColor3 = ACT_COLORS[act.kind] or ACT_COLORS.idle
 				infoSet("Executor", EXEC_FULL)
 				infoSet("Game", Core.info.gameName or "...")
 				infoSet("Place ID", tostring(game.PlaceId))
@@ -836,6 +945,7 @@ return function(Core)
 			return
 		end
 		hub = nil
+		Core.currentModName = nil
 		h.alive = false
 		Core.shutdownModule()
 		for _, c in ipairs(Core.espHolder:GetChildren()) do pcall(function() c:Destroy() end) end
