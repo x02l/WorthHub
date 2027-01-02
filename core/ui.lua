@@ -78,6 +78,7 @@ local SetState = {
 	keybind = "RightShift",
 	startupMode = "Selector",
 	fpsCap = "Unlimited",
+	updateAlerts = true,
 	wmX = 14,
 	wmY = 14,
 }
